@@ -2,18 +2,16 @@
 """
 Vector — offline installer and launcher.
 
-Fetches the game's files from their original public source (vector.game), saves them
-into game/, then serves the result and opens your browser. Python 3 standard library
-only: no pip, no npm, no dependencies.
+First run downloads the game's files from their original public source (vector.game)
+and keeps them in game/. Every run after that serves them locally with no network.
 
-First run downloads ~24 MB. Every run after that is instant and works with the network
-completely off.
+Python 3 standard library only: no pip, no npm, no dependencies.
+
+Usage:
+    python3 play.py
 """
-import hashlib
 import http.server
 import os
-import queue
-import shutil
 import socket
 import socketserver
 import sys
@@ -29,47 +27,48 @@ ORIGIN = "https://vector.game/"
 GAME_DIR = os.path.join(HERE, "game")
 MANIFEST = os.path.join(HERE, "manifest.txt")
 GAME_URL_PATH = "/game/"
-UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120 Safari/537.36"
+UA = ("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
+      "(KHTML, like Gecko) Chrome/120 Safari/537.36")
 
 
-# ---------------------------------------------------------------- download phase
+# ------------------------------------------------------------------ download
 
 def read_manifest():
     if not os.path.isfile(MANIFEST):
-        raise SystemExit("ERROR: manifest.txt is missing — this installer cannot run without it.")
+        raise SystemExit("ERROR: manifest.txt is missing — cannot install without it.")
     with open(MANIFEST, encoding="utf-8") as fh:
-        return [line.strip() for line in fh if line.strip() and not line.startswith("#")]
+        return [ln.strip() for ln in fh if ln.strip() and not ln.startswith("#")]
 
 
-def already_installed(paths):
-    return [p for p in paths if os.path.isfile(os.path.join(HERE, p))]
-
-
-def fetch(relpath):
-    """Download one file to its manifest path. Returns True on success."""
+def fetch_one(relpath, retries=2):
+    """Download one file to its manifest path. Returns (ok, detail)."""
     dest = os.path.join(HERE, relpath)
     os.makedirs(os.path.dirname(dest), exist_ok=True)
-    req = urllib.request.Request(ORIGIN + relpath, headers={"User-Agent": UA, "Referer": ORIGIN + "game/"})
-    try:
-        with urllib.request.urlopen(req, timeout=45) as resp:
-            data = resp.read()
-    except (urllib.error.URLError, urllib.error.HTTPError, TimeoutError) as exc:
-        return False, str(exc)
-    tmp = dest + ".part"
-    with open(tmp, "wb") as fh:
-        fh.write(data)
-    os.replace(tmp, dest)
-    return True, len(data)
+    url = ORIGIN + relpath.replace(os.sep, "/")
+    last = ""
+    for _attempt in range(retries + 1):
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": UA, "Referer": ORIGIN + "game/"})
+            with urllib.request.urlopen(req, timeout=45) as resp:
+                data = resp.read()
+            tmp = dest + ".part"
+            with open(tmp, "wb") as fh:
+                fh.write(data)
+            os.replace(tmp, dest)
+            return True, len(data)
+        except (urllib.error.URLError, urllib.error.HTTPError, TimeoutError, OSError) as exc:
+            last = str(exc)
+    return False, last
 
 
 def install(paths):
     todo = [p for p in paths if not os.path.isfile(os.path.join(HERE, p))]
     if not todo:
-        print("  Game files already present (%d). Nothing to download." % len(paths))
+        print("  %d game files ready." % len(paths))
         return True
 
-    print("  First run: downloading %d files (~24 MB) from %s" % (len(todo), ORIGIN))
-    print("  This happens once. Later runs start instantly and need no network.\n")
+    print("  First run: downloading %d files (~30 MB) from %s" % (len(todo), ORIGIN))
+    print("  One time only. Later runs are instant and need no network.\n")
 
     total = len(todo)
     done = 0
@@ -78,7 +77,7 @@ def install(paths):
 
     def worker(rel):
         nonlocal done
-        ok, info = fetch(rel)
+        ok, info = fetch_one(rel)
         with lock:
             done += 1
             if not ok:
@@ -88,22 +87,20 @@ def install(paths):
                 sys.stdout.write("\r  [%s%s] %d/%d  " % ("#" * bar, "." * (28 - bar), done, total))
                 sys.stdout.flush()
 
-    # Small asset files dominate, so modest concurrency is a large win and stays polite.
+    # Assets are small and numerous; modest concurrency is a big win and stays polite.
     with ThreadPoolExecutor(max_workers=12) as pool:
         list(pool.map(worker, todo))
-
     sys.stdout.write("\n\n")
 
     if failed:
         print("  %d file(s) could not be downloaded:" % len(failed))
-        for rel, why in failed[:10]:
-            print("    %s  (%s)" % (rel, str(why)[:70]))
-        print("\n  The game may still run — most misses are optional assets.")
-        print("  Re-run this script to retry the missing ones.")
+        for rel, why in failed[:8]:
+            print("    %s  (%s)" % (rel, str(why)[:60]))
+        print("\n  The game usually still runs. Re-run to retry the rest.\n")
     return True
 
 
-# ---------------------------------------------------------------- serve phase
+# ------------------------------------------------------------------ serve
 
 def find_port(preferred=8080):
     for port in range(preferred, preferred + 40):
@@ -114,11 +111,34 @@ def find_port(preferred=8080):
                 return port
             except OSError:
                 continue
-    raise SystemExit("No free port found between 8080 and 8119.")
+    raise SystemExit("No free port between 8080 and 8119.")
+
+
+def heal(relpath, dest):
+    """Fetch one missing file from the live origin and keep it.
+
+    The engine builds some asset paths at runtime, so a fixed file list can never be
+    provably complete. Whenever the running game asks for something absent, pull it
+    once and keep it forever — that makes the install self-completing.
+    """
+    try:
+        req = urllib.request.Request(ORIGIN + relpath, headers={"User-Agent": UA, "Referer": ORIGIN + "game/"})
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            data = resp.read()
+    except Exception:
+        return False
+    try:
+        os.makedirs(os.path.dirname(dest), exist_ok=True)
+        tmp = dest + ".heal"
+        with open(tmp, "wb") as fh:
+            fh.write(data)
+        os.replace(tmp, dest)
+    except OSError:
+        return False
+    return True
 
 
 class Handler(http.server.SimpleHTTPRequestHandler):
-    # MIME types the stdlib map lacks on some Python builds.
     extensions_map = {
         **http.server.SimpleHTTPRequestHandler.extensions_map,
         ".js": "text/javascript",
@@ -141,11 +161,20 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 
     def end_headers(self):
         self.send_header("Cache-Control", "no-store, must-revalidate")
-        # Same-origin isolation: required if the game uses workers/SharedArrayBuffer.
         self.send_header("Cross-Origin-Opener-Policy", "same-origin")
         self.send_header("Cross-Origin-Embedder-Policy", "require-corp")
         self.send_header("Cross-Origin-Resource-Policy", "same-origin")
         super().end_headers()
+
+    def do_GET(self):
+        # Serve from disk; if a path is absent, try the origin once and keep it.
+        target = self.translate_path(self.path)
+        if not os.path.isfile(target):
+            rel = os.path.relpath(target, HERE).replace(os.sep, "/")
+            if rel.startswith("game/") and not rel.startswith("../"):
+                if heal(rel, target):
+                    sys.stderr.write("  + fetched %s\n" % rel)
+        return super().do_GET()
 
     def do_POST(self):
         # The build probes a few POST endpoints that do not exist offline.
@@ -157,7 +186,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
     do_PUT = do_POST
 
     def log_message(self, fmt, *args):
-        # Quiet unless something is actually missing. log_request passes
+        # Quiet unless something is genuinely missing. log_request passes
         # (requestline, code, size), so the status code is args[1].
         code = str(args[1]) if len(args) > 1 else ""
         if code[:1] in ("4", "5"):
@@ -188,8 +217,7 @@ def serve():
 
 
 def main():
-    # Print as work happens, even when stdout is a pipe (block-buffered by default),
-    # so a long first-run download shows live progress in every context.
+    # Show progress live even when stdout is a pipe (block-buffered by default).
     try:
         sys.stdout.reconfigure(line_buffering=True)
         sys.stderr.reconfigure(line_buffering=True)
@@ -198,17 +226,12 @@ def main():
 
     print()
     paths = read_manifest()
-
-    have = already_installed(paths)
-    if len(have) < len(paths):
-        install(paths)
-    else:
-        print("  %d game files ready." % len(paths))
+    install(paths)
 
     if not os.path.isfile(os.path.join(GAME_DIR, "index.html")):
         raise SystemExit(
-            "\n  ERROR: game/index.html is missing, so the download did not complete.\n"
-            "  Check your internet connection and run this again.\n"
+            "\n  ERROR: game/index.html is missing, so the download did not finish.\n"
+            "  Check your connection and run this again.\n"
         )
 
     serve()

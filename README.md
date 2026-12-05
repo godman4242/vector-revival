@@ -23,7 +23,7 @@ git clone https://github.com/godman4242/vector-revival.git; cd vector-revival; p
 
 Your browser opens automatically at `http://127.0.0.1:8080/game/`.
 
-**First run** downloads the game (802 files, ~24 MB) from Vector's own public servers — about **35 seconds**
+**First run** downloads the game (1,388 files, ~44 MB) from Vector's own public servers — about **75 seconds**
 on a normal connection. Every run after that is instant and needs **no network at all**.
 
 Press **Ctrl-C** in the terminal to stop.
@@ -35,8 +35,8 @@ Press **Ctrl-C** in the terminal to stop.
 A loading bar runs to completion → a **"PRESS ANY KEY"** screen → press any key → a tutorial prompt
 **"Press a key: Jump — W or ↑"** → press **Space** twice → you are in **LEVEL 1-1**.
 
-Verified end-to-end in a real browser from a clean install: the game reaches `PAUSED — LEVEL 1-1 — TIME
-0:03.02` with zero failed requests.
+Verified end-to-end in a real browser from a clean install **with the game's servers unreachable**: the game
+reaches `PAUSED — LEVEL 1-1 — TIME 0:03.02`, **zero failed requests, zero missing files**.
 
 ---
 
@@ -67,7 +67,8 @@ network is never needed again.
 | Path | What it is |
 |---|---|
 | `play.py` | Fetches the game, then serves it and opens your browser |
-| `manifest.txt` | The 802 file paths the game needs |
+| `manifest.txt` | The 1,388 file paths the game needs |
+| `build-manifest.py` | How that list was generated, from the game's own indexes |
 | `manifest-sha256.txt` | SHA-256 of each file, so an install can be proven correct |
 | `source-readable/` | All 66 of the game's JavaScript modules, formatted as readable source |
 | `docs/ARCHITECTURE.md` | How the game is put together, measured from the real files |
@@ -108,7 +109,7 @@ If a level shows a missing asset, re-run `python3 play.py` — it retries anythi
 shasum -a 256 -c manifest-sha256.txt
 ```
 
-802 lines, all `OK`, means your download is byte-identical to the verified capture.
+Lines ending in `OK` mean that file matches the verified capture byte for byte.
 
 ---
 
