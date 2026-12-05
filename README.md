@@ -113,10 +113,23 @@ Lines ending in `OK` mean that file matches the verified capture byte for byte.
 
 ---
 
+## Want it permanently offline?
+
+This repo downloads the game on first run, so a fresh install needs `vector.game` to be up. Once you
+have run it once, `game/` on your disk is complete and permanent — the network is never needed again.
+
+A full self-contained archive (the game and its source already inside the repo, nothing to download)
+lives in a **separate private repo**: `vector-game-vault`. It is private because it contains Nekki's
+files verbatim rather than fetching them. Ask the owner for access if you need it.
+
+---
+
 ## Attribution
 
 - **Vector** is developed and published by [Nekki](https://nekki.com/). © Nekki Limited. **All rights reserved.**
 - Official free-to-play version: **https://vector.game/** — if you enjoy it, play it there, and support the studio.
+- This repo contains **no game assets**. It stores the list of files the game loads and fetches them from
+  Nekki's own public servers, which is what a browser already does when you visit the official game.
 - This project is an unofficial local-play convenience. It is not affiliated with, endorsed by, or supported
   by Nekki. If Nekki asks for it to be taken down, it comes down.
 - Capture method and measurements: `docs/CAPTURE-NOTES.md`.
