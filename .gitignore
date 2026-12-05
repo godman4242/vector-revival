@@ -1,0 +1,6 @@
+# Downloaded game files — fetched on first run, never committed.
+# This is what keeps Nekki's assets out of the repository.
+game/
+*.part
+.DS_Store
+__pycache__/
