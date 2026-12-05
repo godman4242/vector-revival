@@ -133,6 +133,17 @@ def build():
                 else:
                     paths.add(os.path.normpath(os.path.join(base, os.path.basename(ref))).replace(os.sep, "/"))
 
+
+    # 6. Levels: levels/index.json is the runtime list of every playable level.
+    #    The engine builds `levels/<NAME>.json` flat (measured), NOT the nested
+    #    `file` paths in meta/levels.json — those 404 on the origin.
+    lv = load_json("game/levels/index.json")
+    if isinstance(lv, list):
+        for entry in lv:
+            name = entry.get("name") if isinstance(entry, dict) else None
+            if name:
+                paths.add("game/levels/%s.json" % name)
+
     return sorted(p for p in paths if p.startswith("game/"))
 
 
